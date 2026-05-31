@@ -218,7 +218,7 @@ function drawParticles(ctx: CanvasRenderingContext2D, particles: Particle[]) {
     ctx.shadowColor = p.color;
     ctx.shadowBlur = 8;
     ctx.beginPath();
-    ctx.arc(p.x, p.y, p.size * alpha, 0, Math.PI * 2);
+    ctx.arc(p.x, p.y, Math.max(0, p.size * alpha), 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
