@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "Shadow Runner"
+version = "1.0.0"
+id = "artifacts/shadow-runner"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 22349
+
+[services.development]
+run = "pnpm --filter @workspace/shadow-runner run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/shadow-runner", "run", "build" ]
+publicDir = "artifacts/shadow-runner/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "22349"
+BASE_PATH = "/"
