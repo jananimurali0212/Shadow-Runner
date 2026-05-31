@@ -5,16 +5,11 @@ export interface LaneChange {
   lane: Lane;
 }
 
-export interface Clone {
-  id: number;
-  color: string;
+export interface Shadow {
   y: number;
-  targetY: number;
-  currentLane: Lane;
-  inputSegment: Array<{ relTime: number; lane: Lane }>;
-  loopDuration: number;
-  loopStart: number;
-  alpha: number;
+  delay: number;
+  closeness: number;
+  screenX: number;
 }
 
 export interface Obstacle {
@@ -33,10 +28,26 @@ export interface Gem {
   collected: boolean;
 }
 
+export type PowerUpType = "wings" | "ticket";
+
+export interface PowerUp {
+  id: number;
+  worldX: number;
+  lane: Lane;
+  type: PowerUpType;
+  collected: boolean;
+}
+
+export interface PositionRecord {
+  time: number;
+  y: number;
+}
+
 export interface GameDimensions {
   W: number;
   H: number;
   lanes: { 0: number; 1: number; 2: number };
+  flyLaneY: number;
   playerX: number;
   charW: number;
   charH: number;
@@ -53,18 +64,23 @@ export interface GameState {
   playerLane: Lane;
   playerY: number;
   playerTargetY: number;
-  inputLog: LaneChange[];
-  clones: Clone[];
+  isFlying: boolean;
+  flyingTimer: number;
+  ticketTimer: number;
+  shadow: Shadow;
+  positionHistory: PositionRecord[];
   obstacles: Obstacle[];
   gemObjects: Gem[];
-  nextCloneId: number;
+  powerUps: PowerUp[];
   nextObstacleId: number;
   nextGemId: number;
+  nextPowerUpId: number;
   lastObstacleTime: number;
   lastGemTime: number;
-  lastCloneTime: number;
-  cloneSpawnCount: number;
+  lastPowerUpTime: number;
   deathFlash: number;
   invulnerable: number;
+  ticketFlash: number;
   dims: GameDimensions;
+  deathReason: "obstacle" | "shadow" | null;
 }

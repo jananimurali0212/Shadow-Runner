@@ -1,24 +1,44 @@
-import { GameState, GameDimensions, Lane, Clone, Obstacle, Gem, LaneChange } from "./types";
+import { GameState, GameDimensions, Lane, Shadow, Obstacle, PowerUp, PositionRecord } from "./types";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Haptics from "expo-haptics";
 
-const INITIAL_SCROLL_SPEED = 280;
-const MAX_SCROLL_SPEED = 720;
-const SPEED_RAMP = 10;
-const CLONE_SPAWN_INTERVAL = 10000;
-const CLONE_SEGMENT_DURATION = 10000;
-const OBSTACLE_BASE_INTERVAL = 1600;
-const GEM_BASE_INTERVAL = 1800;
-const LANE_SWITCH_SPEED = 12;
-const COLLISION_SHRINK = 6;
+const INITIAL_SCROLL_SPEED = 260;
+const MAX_SCROLL_SPEED = 800;
+const SPEED_RAMP = 12;
 
-export const CLONE_COLORS = [
-  "#a855f7", "#6366f1", "#ec4899", "#0ea5e9",
-  "#14b8a6", "#f97316", "#84cc16", "#e11d48",
-  "#7c3aed", "#0891b2", "#059669", "#d97706",
-];
+const INITIAL_SHADOW_DELAY = 6200;
+const SHADOW_ACCEL = 14;
+const SHADOW_MAX_GAP_RATIO = 0.78;
+const COLLISION_SHRINK = 5;
+const LANE_SWITCH_SPEED = 11;
+const FLY_SWITCH_SPEED = 14;
+
+const OBSTACLE_BASE_INTERVAL = 1700;
+const GEM_BASE_INTERVAL = 1900;
+const POWERUP_INTERVAL = 9000;
+
+export const POWERUP_FLYING_DURATION = 6000;
+export const POWERUP_TICKET_INVULN = 2200;
+
+const HS_KEY = "shadow_run_hs_v2";
+
+export async function loadHighScore(): Promise<number> {
+  try {
+    const val = await AsyncStorage.getItem(HS_KEY);
+    return val ? parseInt(val, 10) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export async function saveHighScore(score: number): Promise<void> {
+  try {
+    await AsyncStorage.setItem(HS_KEY, Math.floor(score).toString());
+  } catch {}
+}
 
 function lerp(a: number, b: number, t: number) {
-  return a + (b - a) * Math.min(1, t);
+  return a + (b - a) * Math.min(1, Math.max(0, t));
 }
 
 function randomLane(): Lane {
@@ -29,107 +49,101 @@ export function makeDimensions(W: number, H: number): GameDimensions {
   return {
     W,
     H,
-    lanes: {
-      0: H * 0.22,
-      1: H * 0.50,
-      2: H * 0.78,
-    },
-    playerX: W * 0.18,
-    charW: Math.round(W * 0.034),
-    charH: Math.round(H * 0.1),
+    lanes: { 0: H * 0.22, 1: H * 0.50, 2: H * 0.78 },
+    flyLaneY: H * 0.06,
+    playerX: W * 0.2,
+    charW: Math.max(18, Math.round(W * 0.034)),
+    charH: Math.max(24, Math.round(H * 0.1)),
   };
 }
 
-export function makeInitialState(dims: GameDimensions): GameState {
+export function makeInitialState(dims: GameDimensions, bestScore = 0): GameState {
   return {
     phase: "menu",
     time: 0,
     score: 0,
     gems: 0,
-    bestScore: 0,
+    bestScore,
     scrollX: 0,
     scrollSpeed: INITIAL_SCROLL_SPEED,
     playerLane: 1,
     playerY: dims.lanes[1],
     playerTargetY: dims.lanes[1],
-    inputLog: [],
-    clones: [],
+    isFlying: false,
+    flyingTimer: 0,
+    ticketTimer: 0,
+    shadow: {
+      y: dims.lanes[1],
+      delay: INITIAL_SHADOW_DELAY,
+      closeness: 0,
+      screenX: dims.playerX * 0.15,
+    },
+    positionHistory: [],
     obstacles: [],
     gemObjects: [],
-    nextCloneId: 0,
+    powerUps: [],
     nextObstacleId: 0,
     nextGemId: 0,
-    lastObstacleTime: -1600,
-    lastGemTime: -2000,
-    lastCloneTime: 0,
-    cloneSpawnCount: 0,
+    nextPowerUpId: 0,
+    lastObstacleTime: -OBSTACLE_BASE_INTERVAL,
+    lastGemTime: -GEM_BASE_INTERVAL,
+    lastPowerUpTime: -POWERUP_INTERVAL * 0.6,
     deathFlash: 0,
     invulnerable: 0,
+    ticketFlash: 0,
     dims,
+    deathReason: null,
   };
 }
 
 export function startGame(state: GameState): GameState {
   const best = state.bestScore;
   const dims = state.dims;
-  const fresh = makeInitialState(dims);
-  fresh.bestScore = best;
+  const fresh = makeInitialState(dims, best);
   fresh.phase = "playing";
-  fresh.lastCloneTime = 0;
   return fresh;
 }
 
 export function handleInput(state: GameState, action: "up" | "down" | "start"): GameState {
   if (action === "start") {
-    if (state.phase === "menu" || state.phase === "dead") {
-      return startGame(state);
-    }
+    if (state.phase === "menu" || state.phase === "dead") return startGame(state);
     return state;
   }
   if (state.phase !== "playing") return state;
 
   let newLane = state.playerLane;
-  if (action === "up" && state.playerLane > 0) {
-    newLane = (state.playerLane - 1) as Lane;
-  } else if (action === "down" && state.playerLane < 2) {
-    newLane = (state.playerLane + 1) as Lane;
-  }
+  if (action === "up" && state.playerLane > 0) newLane = (state.playerLane - 1) as Lane;
+  else if (action === "down" && state.playerLane < 2) newLane = (state.playerLane + 1) as Lane;
 
   if (newLane !== state.playerLane) {
     state.playerLane = newLane;
-    state.playerTargetY = state.dims.lanes[newLane];
-    state.inputLog.push({ time: state.time, lane: newLane });
+    if (!state.isFlying) {
+      state.playerTargetY = state.dims.lanes[newLane];
+    }
   }
   return state;
 }
 
 function spawnObstacle(state: GameState) {
-  const { W, H } = state.dims;
-  const worldX = state.scrollX + W + 80;
-
-  const minGap = W * 0.55;
-  if (state.obstacles.some(o => o.worldX > worldX - minGap)) return;
+  if (state.ticketTimer > 0) return;
+  const { W } = state.dims;
+  const worldX = state.scrollX + W + 100;
+  if (state.obstacles.some(o => o.worldX > worldX - W * 0.5)) return;
 
   const lane = randomLane();
-
   const lastSame = state.obstacles.filter(o => o.lane === lane);
-  if (lastSame.length > 0) {
-    const lastX = Math.max(...lastSame.map(o => o.worldX));
-    if (worldX - lastX < W * 0.8) return;
-  }
+  if (lastSame.length > 0 && worldX - Math.max(...lastSame.map(o => o.worldX)) < W * 0.75) return;
 
   const typeRoll = Math.random();
   const type: Obstacle["type"] = typeRoll > 0.65 ? "spike" : typeRoll > 0.4 ? "bar" : "block";
-
-  const baseW = W * 0.065;
-  const baseH = H * 0.1;
+  const { H } = state.dims;
 
   state.obstacles.push({
     id: state.nextObstacleId++,
     worldX,
     lane,
-    width: type === "spike" ? baseW * 1.4 : baseW,
-    height: type === "bar" ? baseH * 0.4 : baseH,
+    width: type === "spike" ? W * 0.09 : W * 0.065,
+    height: type === "bar" ? H * 0.04 : H * 0.1,
     type,
   });
 }
@@ -138,72 +152,62 @@ function spawnGem(state: GameState) {
   const { W } = state.dims;
   const worldX = state.scrollX + W + 60;
   const lane = randomLane();
-
-  if (state.obstacles.some(o => o.lane === lane && Math.abs(o.worldX - worldX) < 100)) return;
-
-  state.gemObjects.push({
-    id: state.nextGemId++,
-    worldX,
-    lane,
-    collected: false,
-  });
+  if (state.obstacles.some(o => o.lane === lane && Math.abs(o.worldX - worldX) < 110)) return;
+  if (state.powerUps.some(p => !p.collected && Math.abs(p.worldX - worldX) < 100)) return;
+  state.gemObjects.push({ id: state.nextGemId++, worldX, lane, collected: false });
 }
 
-function spawnClone(state: GameState) {
-  const segStart = state.time - CLONE_SEGMENT_DURATION;
-
-  const segmentInputs = state.inputLog
-    .filter(l => l.time >= segStart && l.time < state.time)
-    .map(l => ({ relTime: l.time - segStart, lane: l.lane }));
-
-  const before = state.inputLog.filter(l => l.time < segStart);
-  const startLane: Lane = before.length > 0 ? before[before.length - 1].lane : 1;
-
-  const fullSegment = [
-    { relTime: 0, lane: startLane },
-    ...segmentInputs,
-  ];
-
-  const color = CLONE_COLORS[state.cloneSpawnCount % CLONE_COLORS.length];
-  const initialY = state.dims.lanes[startLane];
-
-  state.clones.push({
-    id: state.nextCloneId++,
-    color,
-    y: initialY,
-    targetY: initialY,
-    currentLane: startLane,
-    inputSegment: fullSegment,
-    loopDuration: CLONE_SEGMENT_DURATION,
-    loopStart: state.time,
-    alpha: 0,
-  });
-  state.cloneSpawnCount++;
-
-  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+function spawnPowerUp(state: GameState) {
+  const { W } = state.dims;
+  const worldX = state.scrollX + W + 120;
+  const lane = randomLane();
+  if (state.obstacles.some(o => o.lane === lane && Math.abs(o.worldX - worldX) < 150)) return;
+  const type: PowerUpType = Math.random() > 0.5 ? "wings" : "ticket";
+  state.powerUps.push({ id: state.nextPowerUpId++, worldX, lane, type, collected: false });
 }
 
-function updateClones(state: GameState, dt: number) {
-  for (const clone of state.clones) {
-    if (clone.alpha < 1) clone.alpha = Math.min(1, clone.alpha + dt * 2.5);
+function updateShadow(state: GameState, dt: number) {
+  const { dims } = state;
 
-    const loopTime =
-      ((state.time - clone.loopStart) % clone.loopDuration + clone.loopDuration) % clone.loopDuration;
+  state.positionHistory.push({ time: state.time, y: state.playerY });
 
-    let targetLane: Lane = 1;
-    for (const change of clone.inputSegment) {
-      if (change.relTime <= loopTime) targetLane = change.lane;
-      else break;
-    }
+  const maxAge = INITIAL_SHADOW_DELAY + 1000;
+  if (state.positionHistory.length > 600) {
+    state.positionHistory = state.positionHistory.filter(p => state.time - p.time < maxAge);
+  }
 
-    clone.currentLane = targetLane;
-    clone.targetY = state.dims.lanes[targetLane];
-    clone.y = lerp(clone.y, clone.targetY, dt * LANE_SWITCH_SPEED);
+  const newDelay = Math.max(
+    0,
+    INITIAL_SHADOW_DELAY - (state.time / 1000) * SHADOW_ACCEL
+  );
+  state.shadow.delay = newDelay;
+  state.shadow.closeness = 1 - newDelay / INITIAL_SHADOW_DELAY;
+
+  const targetTime = state.time - state.shadow.delay;
+  const before = state.positionHistory.filter(p => p.time <= targetTime);
+  const after = state.positionHistory.find(p => p.time > targetTime);
+  const beforeEntry = before[before.length - 1];
+
+  if (beforeEntry && after) {
+    const t = (targetTime - beforeEntry.time) / (after.time - beforeEntry.time);
+    state.shadow.y = lerp(beforeEntry.y, after.y, t);
+  } else if (beforeEntry) {
+    state.shadow.y = lerp(state.shadow.y, beforeEntry.y, dt * 8);
+  } else {
+    state.shadow.y = lerp(state.shadow.y, dims.lanes[1], dt * 4);
+  }
+
+  const maxGap = dims.playerX * SHADOW_MAX_GAP_RATIO;
+  const targetX = dims.playerX - maxGap * (1 - state.shadow.closeness);
+  state.shadow.screenX = lerp(state.shadow.screenX, targetX, dt * 3);
+
+  if (newDelay <= 0 || state.shadow.screenX >= dims.playerX - dims.charW * 0.4) {
+    killPlayer(state, "shadow");
   }
 }
 
 function checkCollisions(state: GameState) {
-  if (state.invulnerable > 0) return;
+  if (state.invulnerable > 0 || state.isFlying) return;
   const { playerX, charW, charH } = state.dims;
 
   const px = playerX - charW / 2 + COLLISION_SHRINK;
@@ -211,53 +215,66 @@ function checkCollisions(state: GameState) {
   const py = state.playerY - charH + COLLISION_SHRINK;
   const ph = charH - COLLISION_SHRINK;
 
-  // Obstacles
   for (const obs of state.obstacles) {
     const ox = obs.worldX - state.scrollX;
     const oy = state.dims.lanes[obs.lane] - obs.height;
     if (px < ox + obs.width && px + pw > ox && py < oy + obs.height && py + ph > oy) {
-      killPlayer(state);
-      return;
-    }
-  }
-
-  // Clones
-  for (const clone of state.clones) {
-    if (clone.alpha < 0.4) continue;
-    const cs = COLLISION_SHRINK + 4;
-    const cx = playerX - charW / 2 + cs;
-    const cw = charW - cs * 2;
-    const cy = clone.y - charH + cs;
-    const ch = charH - cs;
-    if (px < cx + cw && px + pw > cx && py < cy + ch && py + ph > cy) {
-      killPlayer(state);
+      killPlayer(state, "obstacle");
       return;
     }
   }
 }
 
-function killPlayer(state: GameState) {
-  state.phase = "dead";
-  state.deathFlash = 15;
-  if (state.score > state.bestScore) state.bestScore = state.score;
-  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
-}
-
-function checkGems(state: GameState) {
+function checkPickups(state: GameState) {
   const { playerX, charW, charH } = state.dims;
+  const px = playerX - charW / 2;
+  const py = state.playerY - charH;
 
   for (const gem of state.gemObjects) {
     if (gem.collected) continue;
     const gx = gem.worldX - state.scrollX;
     const gy = state.dims.lanes[gem.lane];
-    const dist = Math.hypot(playerX - gx, state.playerY - gy);
-    if (dist < charW * 1.6) {
+    if (Math.hypot(px + charW / 2 - gx, py + charH / 2 - gy) < charW * 1.8) {
       gem.collected = true;
       state.gems++;
       state.score += 50;
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
   }
+
+  for (const pu of state.powerUps) {
+    if (pu.collected) continue;
+    const gx = pu.worldX - state.scrollX;
+    const gy = state.dims.lanes[pu.lane];
+    if (Math.hypot(px + charW / 2 - gx, py + charH / 2 - gy) < charW * 2.4) {
+      pu.collected = true;
+      if (pu.type === "wings") {
+        state.isFlying = true;
+        state.flyingTimer = POWERUP_FLYING_DURATION;
+        state.playerTargetY = state.dims.flyLaneY;
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
+      } else {
+        state.obstacles = [];
+        state.ticketTimer = POWERUP_TICKET_INVULN;
+        state.ticketFlash = 1;
+        state.invulnerable = 1800;
+        state.score += 100;
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      }
+    }
+  }
+}
+
+function killPlayer(state: GameState, reason: "obstacle" | "shadow") {
+  if (state.phase !== "playing") return;
+  state.phase = "dead";
+  state.deathFlash = 20;
+  state.deathReason = reason;
+  if (state.score > state.bestScore) {
+    state.bestScore = state.score;
+    saveHighScore(state.score);
+  }
+  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
 }
 
 export function update(state: GameState, dt: number): GameState {
@@ -265,51 +282,61 @@ export function update(state: GameState, dt: number): GameState {
     state.time += dt * 1000;
     return state;
   }
-
   if (state.phase === "dead") {
     state.time += dt * 1000;
-    if (state.deathFlash > 0) state.deathFlash -= dt * 25;
+    if (state.deathFlash > 0) state.deathFlash -= dt * 28;
+    if (state.ticketFlash > 0) state.ticketFlash = Math.max(0, state.ticketFlash - dt * 2);
     return state;
   }
 
   state.time += dt * 1000;
-
   state.scrollSpeed = Math.min(MAX_SCROLL_SPEED, INITIAL_SCROLL_SPEED + (state.time / 1000) * SPEED_RAMP);
   state.scrollX += state.scrollSpeed * dt;
-  state.score += dt * state.scrollSpeed * 0.05;
+  state.score += dt * state.scrollSpeed * 0.045;
 
   if (state.invulnerable > 0) state.invulnerable -= dt * 1000;
+  if (state.ticketFlash > 0) state.ticketFlash = Math.max(0, state.ticketFlash - dt * 1.2);
+  if (state.ticketTimer > 0) state.ticketTimer -= dt * 1000;
 
-  state.playerY = lerp(state.playerY, state.playerTargetY, dt * LANE_SWITCH_SPEED);
-
-  // Clone spawn
-  if (state.time - state.lastCloneTime >= CLONE_SPAWN_INTERVAL) {
-    if (state.lastCloneTime > 0) spawnClone(state);
-    state.lastCloneTime = state.time;
+  if (state.flyingTimer > 0) {
+    state.flyingTimer -= dt * 1000;
+    if (state.flyingTimer <= 0) {
+      state.isFlying = false;
+      state.flyingTimer = 0;
+      state.playerTargetY = state.dims.lanes[state.playerLane];
+    }
   }
 
-  // Obstacle spawn
-  const obstInterval = Math.max(700, OBSTACLE_BASE_INTERVAL - (state.time / 1000) * 4);
+  const switchSpeed = state.isFlying ? FLY_SWITCH_SPEED : LANE_SWITCH_SPEED;
+  state.playerY = lerp(state.playerY, state.playerTargetY, dt * switchSpeed);
+
+  const obstInterval = Math.max(650, OBSTACLE_BASE_INTERVAL - (state.time / 1000) * 4.5);
   if (state.time - state.lastObstacleTime >= obstInterval) {
     spawnObstacle(state);
     state.lastObstacleTime = state.time;
   }
 
-  // Gem spawn
-  const gemInterval = Math.max(900, GEM_BASE_INTERVAL - (state.time / 1000) * 3);
+  const gemInterval = Math.max(800, GEM_BASE_INTERVAL - (state.time / 1000) * 3);
   if (state.time - state.lastGemTime >= gemInterval) {
     spawnGem(state);
     state.lastGemTime = state.time;
   }
 
-  updateClones(state, dt);
-  checkCollisions(state);
-  checkGems(state);
+  if (state.time - state.lastPowerUpTime >= POWERUP_INTERVAL) {
+    spawnPowerUp(state);
+    state.lastPowerUpTime = state.time;
+  }
 
-  // Cleanup
-  const cleanX = state.scrollX - 150;
+  updateShadow(state, dt);
+  checkCollisions(state);
+  checkPickups(state);
+
+  const cleanX = state.scrollX - 160;
   state.obstacles = state.obstacles.filter(o => o.worldX + o.width > cleanX);
   state.gemObjects = state.gemObjects.filter(g => g.worldX > cleanX);
+  state.powerUps = state.powerUps.filter(p => p.worldX > cleanX || p.collected);
 
   return state;
 }
+
+type PowerUpType = "wings" | "ticket";
