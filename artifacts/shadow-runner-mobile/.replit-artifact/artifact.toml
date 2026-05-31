@@ -1,0 +1,27 @@
+kind = "mobile"
+previewPath = "/shadow-runner-mobile/"
+title = "Shadow Runner"
+version = "1.0.0"
+id = "artifacts/shadow-runner-mobile"
+router = "expo-domain"
+
+[[integratedSkills]]
+name = "expo"
+version = "1.0.0"
+
+[[services]]
+ensurePreviewReachable = "/status"
+name = "expo"
+paths = [ "/shadow-runner-mobile/" ]
+localPort = 21143
+
+[services.development]
+run = "pnpm --filter @workspace/shadow-runner-mobile run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/shadow-runner-mobile", "run", "build" ]
+run = [ "pnpm", "--filter", "@workspace/shadow-runner-mobile", "run", "serve" ]
+
+[services.env]
+PORT = "21143"
+BASE_PATH = "/shadow-runner-mobile/"
